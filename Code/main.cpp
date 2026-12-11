@@ -30,6 +30,16 @@ const char* const kUsersFile = "users.csv";
 const char* const kHoursFile = "work_hours.csv";
 const char* const kLogFile = "данные_о_входе.txt";
 
+// Путь из строки в UTF-8 (чтобы кириллица в именах папок и файлов работала и на Windows).
+// В C++20 и новее функция u8path объявлена устаревшей, поэтому там используется u8string.
+fs::path makePath(const std::string& utf8) {
+#ifdef __cpp_char8_t
+    return fs::path(std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+#else
+    return fs::u8path(utf8);
+#endif
+}
+
 std::string trim(const std::string& s) {
     std::size_t b = 0, e = s.size();
     while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n')) ++b;
@@ -69,6 +79,7 @@ std::tm currentTm(const std::optional<std::tm>& fixed) {
 
 struct DataStore {
     fs::path dir;
+    std::string dirText;  // та же папка в виде текста для сообщений
     kk::AccessCore core;
     bool loaded = false;
     fs::file_time_type tAccess{}, tUsers{}, tHours{};
@@ -82,15 +93,15 @@ struct DataStore {
     // Перечитывает файлы, только если они изменились: правки в CSV
     // вступают в силу без перезапуска программы.
     bool reloadIfChanged() {
-        const fs::path pa = dir / fs::u8path(kAccessFile);
-        const fs::path pu = dir / fs::u8path(kUsersFile);
-        const fs::path ph = dir / fs::u8path(kHoursFile);
+        const fs::path pa = dir / makePath(kAccessFile);
+        const fs::path pu = dir / makePath(kUsersFile);
+        const fs::path ph = dir / makePath(kHoursFile);
         const auto a = stamp(pa), u = stamp(pu), h = stamp(ph);
         if (loaded && a == tAccess && u == tUsers && h == tHours) return true;
 
         std::ifstream fa(pa), fu(pu), fh(ph);
         if (!fa || !fu || !fh) {
-            std::cerr << "Ошибка: не удалось открыть файлы базы в папке '" << dir.string() << "'.\n"
+            std::cerr << "Ошибка: не удалось открыть файлы базы в папке '" << dirText << "'.\n"
                       << "Нужны: " << kAccessFile << ", " << kUsersFile << ", " << kHoursFile << "\n";
             return false;  // прежние данные (если были) остаются в силе
         }
@@ -146,7 +157,7 @@ bool handleCard(const std::string& input, const kk::AccessCore& core, const std:
             log << "отказ (" << kk::AccessCore::reasonText(d.result) << ")\n";
         }
     } else {
-        std::cerr << "Предупреждение: не удалось записать в файл " << logPath.string() << "\n";
+        std::cerr << "Предупреждение: не удалось записать в файл журнала " << kLogFile << "\n";
     }
     return granted;
 }
@@ -178,9 +189,10 @@ int main(int argc, char** argv) {
     }
 
     DataStore store;
-    store.dir = fs::u8path(dataDir);
+    store.dir = makePath(dataDir);
+    store.dirText = dataDir;
     if (!store.reloadIfChanged()) return 1;
-    const fs::path logPath = store.dir / fs::u8path(kLogFile);
+    const fs::path logPath = store.dir / makePath(kLogFile);
 
     std::cout << "Приложите пропуск (введите его номер). Для выхода: выход\n";
     std::string line;
